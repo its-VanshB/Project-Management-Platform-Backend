@@ -22,9 +22,54 @@ const userRegisterValidator = () => {
         body("fullName")
             .optional()
             .trim()
-    ]
+    ];
+};
+
+const userLogginValidator = () => {
+    reurn [
+        body("email")
+            .optional()
+            .isEmail()
+            .withMessage("Email is invalid"),
+        body("password")
+            .notEmpty()
+            .withMessage("Password is required")
+    ];
+};
+
+const userChangeCurrentPasswordValidator = () => {
+    return[
+        body("oldPassword")
+            .notEmpty()
+            .withMessage("Old Password is required"),
+        body("newPassword")
+            .notEmpty()
+            .withMessage("New password is required"),
+    ];
+};
+
+const userForgotPasswordValidator = () => {
+    return[
+        body("email")
+            .notEmpty()
+            .withMessage("Email is required")
+            .isEmail()
+            .withMessage("Email is invalid")
+    ];
+};
+
+const userResetForgotPasswordValidator = () => {
+    return[
+        body("newPassword")
+            .isEmpty()
+            .withMessage("Password is required")
+    ];
 };
 
 export {
-    userRegisterValidator
+    userRegisterValidator,
+    userLogginValidator,
+    userChangeCurrentPasswordValidator,
+    userForgotPasswordValidator,
+    userResetForgotPasswordValidator
 };
