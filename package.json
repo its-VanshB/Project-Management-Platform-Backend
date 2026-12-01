@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon ./src/index.js",
-    "start": "node ./src/index.js"
+    "start": "node ./src/index.js",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:build": "npm --prefix frontend run build",
+    "build": "npm --prefix frontend run build"
   },
   "author": "Vansh Bhardwaj",
   "license": "ISC",
@@ -24,6 +27,7 @@
     "jsonwebtoken": "^9.0.3",
     "mailgen": "^2.0.36",
     "mongoose": "^9.9.3",
+    "multer": "^2.5.0",
     "nodemailer": "^9.1.0"
   }
 }

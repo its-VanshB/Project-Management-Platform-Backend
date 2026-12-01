@@ -1,39 +1,65 @@
-import mongoose from " mongoose";
-import { AvailableTaskStatuses , TaskStatusEnum } from "../utils/constants.js";
+import mongoose from "mongoose";
+import {
+  AvailableTaskStatuses,
+  TaskStatusEnum,
+  AvailableTaskPriorities,
+  TaskPriorityEnum,
+} from "../utils/constants.js";
 
-const taskSchema = mongoose.Schema({
-    title : {
-        type : String,
-        required : true,
-        trim : true
+const taskSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      required: true,
+      trim: true,
     },
-    description : String,
-    project : {
-        type : mongoose.Schema.Types.ObjectId,
-        ref : "Project",
-        required : true
+    description: {
+      type: String,
+      trim: true,
+      default: "",
     },
-    assignedTo : {
-        type : mongoose.Schema.Types.ObjectId,
-        ref : "User",
+    project: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Project",
+      required: true,
     },
-    assignedBy : {
-        type : mongoose.Schema.Types.ObjectId,
-        ref : "User"
+    assignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
     },
-    status : {
-        type : String,
-        enum : AvailableTaskStatuses,
-        default : TaskStatusEnum.TODO
+    assignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
     },
-    attachments : {
-        type : {
-            url : String,
-            mimetype : String,
-            size : Number
+    status: {
+      type: String,
+      enum: AvailableTaskStatuses,
+      default: TaskStatusEnum.TODO,
+    },
+    priority: {
+      type: String,
+      enum: AvailableTaskPriorities,
+      default: TaskPriorityEnum.MEDIUM,
+    },
+    dueDate: {
+      type: Date,
+      default: null,
+    },
+    attachments: {
+      type: [
+        {
+          url: String,
+          originalName: String,
+          filename: String,
+          mimetype: String,
+          size: Number,
         },
-        default : []
-    }
-},{timestamps : true});
+      ],
+      default: [],
+    },
+  },
+  { timestamps: true },
+);
 
-export const Task = mongoose.model("Task" , taskSchema);
+export const Task = mongoose.model("Task", taskSchema);

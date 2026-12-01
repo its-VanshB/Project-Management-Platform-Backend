@@ -1,464 +1,450 @@
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
 import { User } from "../models/user.models.js";
 import { ApiResponse } from "../utils/api_response.js";
 import { ApiError } from "../utils/api_error.js";
 import { asyncHandler } from "../utils/async_handler.js";
-import { emailVerficationMailgenContent, forgotPasswordMailgenContent, sendEmail } from "../utils/mail.js";
-import jwt from "jsonwebtoken";
+import {
+  emailVerificationMailgenContent,
+  forgotPasswordMailgenContent,
+  sendEmail,
+} from "../utils/mail.js";
+
+const getCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+});
+
+const USER_PUBLIC_PROJECTION =
+  "-password -refreshToken -emailVerificationToken -emailVerificationExpiry -forgotPasswordToken -forgotPasswordExpiry";
 
 const generateAccessAndRefreshToken = async (userId) => {
-    try {
-        const user = User.findById(userId);
-        const acessToken = user.generateAccessToken();
-        const refreshToken = user.generateRefreshToken();
-
-        user.refreshToken = refreshToken;
-        await user.save({validateBeforeSave : false});
-
-        return {acessToken , refreshToken};
-    } catch (error) {
-        throw new ApiError(
-            500,
-            "something went wrong while generating access token"
-        );
+  try {
+    const user = await User.findById(userId);
+    if (!user) {
+      throw new ApiError(404, "User not found");
     }
-}
 
-const registerUser = asyncHandler(
-    async (req , res) => {
-        const {email , username , password , role} = req.body;
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
 
-        const existedUser = await User.findOne({
-            $or : [{username},{email}]
-        });
+    user.refreshToken = refreshToken;
+    await user.save({ validateBeforeSave: false });
 
-        if(existedUser){
-            throw new ApiError(409, "user with email and username already exist");
-        }
+    return { accessToken, refreshToken };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      500,
+      "Something went wrong while generating access and refresh tokens",
+    );
+  }
+};
 
-        const user = await User.create({
-            email,
-            password,
-            username,
-            isEmailVerified : false
-        });
+const registerUser = asyncHandler(async (req, res) => {
+  const { email, username, password, fullName } = req.body;
 
-        const {unhashedToken , hashedToken , tokenExpiry} = user.generateTemporaryToken();
+  const normalizedEmail = email.toLowerCase().trim();
+  const normalizedUsername = username.toLowerCase().trim();
 
-        user.emailVerificationToken = hashedToken;
-        user.emailVerificationExpiry = tokenExpiry;
+  const existedUser = await User.findOne({
+    $or: [{ username: normalizedUsername }, { email: normalizedEmail }],
+  });
 
-        user.save({validateBeforeSave : false});
+  if (existedUser) {
+    throw new ApiError(409, "User with this email or username already exists");
+  }
 
-        await sendEmail(
-            {
-                email : user?.email,
-                subject : "Please verify your email",
-                mailgenContent : emailVerficationMailgenContent(
-                    user.username,
-                    `${req.protocol}://${req.get("host")}/api/v1/users/verify-email/${unhashedToken}`,
-                )
-            }
-        );
+  const user = await User.create({
+    email: normalizedEmail,
+    password,
+    username: normalizedUsername,
+    fullName: fullName?.trim() || "",
+    isEmailVerified: false,
+  });
 
-        const createdUser = await User.findById(user._id).select(
-            "-password -refreshToken -emailVerificationToken -emailVerificationExpiry"
-        );
+  const { unhashedToken, hashedToken, tokenExpiry } =
+    user.generateTemporaryToken();
 
-        if(!createdUser){
-            throw new ApiError(
-                500,
-                "something went wrong while registering the user"
-            );
-        }
+  user.emailVerificationToken = hashedToken;
+  user.emailVerificationExpiry = tokenExpiry;
 
-        return res.status(201).json(
-            new ApiResponse(
-                200,
-                {user : createdUser},
-                "User registered successfully and verification email has been sent on your email"
-            )
-        );
+  await user.save({ validateBeforeSave: false });
+
+  const verificationBaseUrl =
+    process.env.EMAIL_VERIFICATION_REDIRECT_URL ||
+    `${req.protocol}://${req.get("host")}/api/v1/auth/verify-email`;
+
+  await sendEmail({
+    email: user.email,
+    subject: "Please verify your email",
+    mailgenContent: emailVerificationMailgenContent(
+      user.username,
+      `${verificationBaseUrl}/${unhashedToken}`,
+    ),
+  });
+
+  const createdUser = await User.findById(user._id).select(
+    USER_PUBLIC_PROJECTION,
+  );
+
+  if (!createdUser) {
+    throw new ApiError(500, "Something went wrong while registering the user");
+  }
+
+  return res
+    .status(201)
+    .json(
+      new ApiResponse(
+        201,
+        { user: createdUser },
+        "User registered successfully. A verification email has been sent.",
+      ),
+    );
+});
+
+const login = asyncHandler(async (req, res) => {
+  const { email, password, username } = req.body;
+
+  if (!email && !username) {
+    throw new ApiError(400, "Email or username is required");
+  }
+
+  const query = email
+    ? { email: email.toLowerCase().trim() }
+    : { username: username.toLowerCase().trim() };
+
+  const user = await User.findOne(query);
+
+  if (!user) {
+    throw new ApiError(401, "Invalid credentials");
+  }
+
+  const isPasswordValid = await user.isPasswordCorrect(password);
+
+  if (!isPasswordValid) {
+    throw new ApiError(401, "Invalid credentials");
+  }
+
+  const { accessToken, refreshToken } = await generateAccessAndRefreshToken(
+    user._id,
+  );
+
+  const loggedInUser = await User.findById(user._id).select(
+    USER_PUBLIC_PROJECTION,
+  );
+
+  const options = getCookieOptions();
+
+  return res
+    .status(200)
+    .cookie("accessToken", accessToken, options)
+    .cookie("refreshToken", refreshToken, options)
+    .json(
+      new ApiResponse(
+        200,
+        {
+          user: loggedInUser,
+          accessToken,
+          refreshToken,
+        },
+        "User logged in successfully",
+      ),
+    );
+});
+
+const logOut = asyncHandler(async (req, res) => {
+  await User.findByIdAndUpdate(
+    req.user._id,
+    {
+      $set: {
+        refreshToken: "",
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  const options = getCookieOptions();
+
+  return res
+    .status(200)
+    .clearCookie("accessToken", options)
+    .clearCookie("refreshToken", options)
+    .json(new ApiResponse(200, {}, "User logged out successfully"));
+});
+
+const getCurrentUser = asyncHandler(async (req, res) => {
+  return res
+    .status(200)
+    .json(new ApiResponse(200, req.user, "Current user fetched successfully"));
+});
+
+const updateProfile = asyncHandler(async (req, res) => {
+  const { fullName } = req.body;
+  const updateData = {};
+
+  if (typeof fullName === "string") {
+    updateData.fullName = fullName.trim();
+  }
+
+  if (req.file) {
+    const serverUrl =
+      process.env.SERVER_URL || `${req.protocol}://${req.get("host")}`;
+    updateData.avatar = {
+      url: `${serverUrl}/images/${req.file.filename}`,
+      localPath: req.file.path,
+    };
+  }
+
+  const updatedUser = await User.findByIdAndUpdate(
+    req.user._id,
+    { $set: updateData },
+    { returnDocument: "after" },
+  ).select(USER_PUBLIC_PROJECTION);
+
+  if (!updatedUser) {
+    throw new ApiError(404, "User not found");
+  }
+
+  return res
+    .status(200)
+    .json(new ApiResponse(200, updatedUser, "Profile updated successfully"));
+});
+
+const verifyEmail = asyncHandler(async (req, res) => {
+  const { verificationToken } = req.params;
+
+  if (!verificationToken) {
+    throw new ApiError(400, "Email verification token is missing");
+  }
+
+  const hashedToken = crypto
+    .createHash("sha256")
+    .update(verificationToken)
+    .digest("hex");
+
+  const user = await User.findOne({
+    emailVerificationToken: hashedToken,
+    emailVerificationExpiry: { $gt: Date.now() },
+  });
+
+  if (!user) {
+    throw new ApiError(400, "Email verification token is invalid or expired");
+  }
+
+  user.emailVerificationExpiry = undefined;
+  user.emailVerificationToken = undefined;
+  user.isEmailVerified = true;
+
+  await user.save({ validateBeforeSave: false });
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        { isEmailVerified: true },
+        "Email verified successfully",
+      ),
+    );
+});
+
+const resendEmailVerification = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user?._id);
+
+  if (!user) {
+    throw new ApiError(404, "User does not exist");
+  }
+
+  if (user.isEmailVerified) {
+    throw new ApiError(400, "Email is already verified");
+  }
+
+  const { unhashedToken, hashedToken, tokenExpiry } =
+    user.generateTemporaryToken();
+
+  user.emailVerificationToken = hashedToken;
+  user.emailVerificationExpiry = tokenExpiry;
+
+  await user.save({ validateBeforeSave: false });
+
+  const verificationBaseUrl =
+    process.env.EMAIL_VERIFICATION_REDIRECT_URL ||
+    `${req.protocol}://${req.get("host")}/api/v1/auth/verify-email`;
+
+  await sendEmail({
+    email: user.email,
+    subject: "Please verify your email",
+    mailgenContent: emailVerificationMailgenContent(
+      user.username,
+      `${verificationBaseUrl}/${unhashedToken}`,
+    ),
+  });
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        {},
+        "Verification email has been sent to your email address",
+      ),
+    );
+});
+
+const refreshAccessToken = asyncHandler(async (req, res) => {
+  const incomingRefreshToken =
+    req.cookies?.refreshToken || req.body?.refreshToken;
+
+  if (!incomingRefreshToken) {
+    throw new ApiError(401, "Unauthorized request: refresh token missing");
+  }
+
+  try {
+    const decodedToken = jwt.verify(
+      incomingRefreshToken,
+      process.env.REFRESH_TOKEN_SECRET,
+    );
+
+    const user = await User.findById(decodedToken?._id);
+
+    if (!user) {
+      throw new ApiError(401, "Invalid refresh token");
     }
-);
 
-const login = asyncHandler(
-    async (req , res) => {
-        const {email , password , username} = req.body;
-
-        if(!email){
-            throw new ApiError(400,"email is required");
-        }
-
-        const user = await User.findOne({email});
-
-        if(!user) {
-            throw new ApiError(400 , "User does not exists");
-        }
-
-        const isPasswordValid = await user.isPasswordCorrect(password);
-
-        if(!isPasswordValid){
-            throw new ApiError(400, "Invalid Password");
-        }
-
-        const {accessToken , refreshToken} = await generateAccessAndRefreshToken(user._id);
-
-        const loggedInUser = await User.findById(user._id).select(
-            "-password -refreshToken -emailVerification -eemailVerificationExpiry"
-        );
-
-        const options = {
-            httpOnly : true,
-            secure : true
-        }
-
-        return res
-            .status(200)
-            .cookie("accessToken" , accessToken , options)
-            .cookie("refreshToken" , refreshToken , options)
-            .json(
-                new ApiResponse(
-                    200,
-                    {
-                        user : loggedInUser,
-                        accessToken,
-                        refreshToken
-                    },
-                    "User Logged in successfully"
-                )
-            );
+    if (incomingRefreshToken !== user.refreshToken) {
+      throw new ApiError(401, "Refresh token is expired or has been used");
     }
-);
 
-const logOut = asyncHandler(
-    async(req , res) => {
-        await User.findByIdAndUpdate(
-            req.user._id,
-            {
-                $set : {
-                    refreshToken : ""
-                }
-            },
-            {
-                new : true
-            }
-        );
+    const options = getCookieOptions();
+    const { accessToken, refreshToken: newRefreshToken } =
+      await generateAccessAndRefreshToken(user._id);
 
-        const options = {
-            httpOnly : true,
-            secure : true
-        }
+    return res
+      .status(200)
+      .cookie("accessToken", accessToken, options)
+      .cookie("refreshToken", newRefreshToken, options)
+      .json(
+        new ApiResponse(
+          200,
+          { accessToken, refreshToken: newRefreshToken },
+          "Access token refreshed successfully",
+        ),
+      );
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(401, "Invalid or expired refresh token");
+  }
+});
 
-        return res
-            .status(200)
-            .clearCookie("accessToken" , options)
-            .clearCookie("refreshToken" , options)
-            .json(
-                new ApiResponse(
-                    200,
-                    "User logged out successfully"
-                )
-            );
-    }
-);
+const forgotPasswordRequest = asyncHandler(async (req, res) => {
+  const { email } = req.body;
 
-const getCurrentUser = asyncHandler(
-    async (req , res) => {
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    req.user,
-                    "Current User fetched successfully"
-                )
-            );
-    }
-);
+  const user = await User.findOne({ email: email.toLowerCase().trim() });
 
-const verifyEmail = asyncHandler(
-    async(req , res) => {
-        const {verificationToken} = req.params;
+  if (!user) {
+    throw new ApiError(404, "No account found with this email");
+  }
 
-        if(!verificationToken){
-            throw new ApiError(
-                400,
-                "Email verification token is missing"
-            );
-        }
+  const { unhashedToken, hashedToken, tokenExpiry } =
+    user.generateTemporaryToken();
 
-        let hashedToken = crypto
-            .createHash("sha256")
-            .update(verificationToken)
-            .digest("hex")
-        
-        const user = await User.findOne({
-            emailVerificationToken : hashedToken,
-            emailVerificationExpiry : {$gt : Date.now()}
-        });
+  user.forgotPasswordToken = hashedToken;
+  user.forgotPasswordExpiry = tokenExpiry;
 
-        if(!user){
-            throw new ApiError(
-                400,
-                "email verification token is expiry or invalid"
-            );
-        }
+  await user.save({ validateBeforeSave: false });
 
-        user.emailVerificationExpiry = undefined;
-        user.emailVerificationToken = undefined;
+  const resetBaseUrl =
+    process.env.FORGOT_PASSWORD_REDIRECT_URL ||
+    "http://localhost:5173/reset-password";
 
-        user.isEmailVerified = true
+  await sendEmail({
+    email: user.email,
+    subject: "Password reset request",
+    mailgenContent: forgotPasswordMailgenContent(
+      user.username,
+      `${resetBaseUrl}/${unhashedToken}`,
+    ),
+  });
 
-        await user.save({validateBeforeSave : false});
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        {},
+        "Password reset instructions have been sent to your email",
+      ),
+    );
+});
 
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    {
-                        isEmailVerified : true
-                    },
-                    "email is verified"
-                )
-            );
-    }
-);
+const resetForgotPassword = asyncHandler(async (req, res) => {
+  const { resetToken } = req.params;
+  const { newPassword } = req.body;
 
-const resendEmailVerification = asyncHandler(
-    async(req,res) => {
-        const user = await User.findById(req.user?._id);
+  if (!resetToken) {
+    throw new ApiError(400, "Reset token is missing");
+  }
 
-        if(!user) {
-            throw new ApiError(
-                400,
-                "User does not exist"
-            );
-        }
+  const hashedToken = crypto
+    .createHash("sha256")
+    .update(resetToken)
+    .digest("hex");
 
-        if(user.isEmailVerified){
-            throw new ApiError(
-                400,
-                "Email is already verified"
-            );
-        }
+  const user = await User.findOne({
+    forgotPasswordToken: hashedToken,
+    forgotPasswordExpiry: { $gt: Date.now() },
+  });
 
-        const { unhashedToken , hashedTOken , tokenExpiry } = user.generateTemporaryToken();
+  if (!user) {
+    throw new ApiError(400, "Password reset token is invalid or expired");
+  }
 
-        user.emailVerificationToken = hashedTOken;
-        user.emailVerificationExpiry = tokenExpiry;
+  user.forgotPasswordExpiry = undefined;
+  user.forgotPasswordToken = undefined;
+  user.password = newPassword;
 
-        await user.save({validateBeforeSave : false});
+  await user.save({ validateBeforeSave: false });
 
-        await sendEmail(
-            {
-                email : user?.email,
-                subject : "Please verify your email",
-                mailgenContent : emailVerficationMailgenContent(
-                    user.username,
-                    `${req.protocol}://${req.get("host")}/api/v1/users/verify-email/${unhashedToken}`
-                )
-            }
-        );
+  return res
+    .status(200)
+    .json(new ApiResponse(200, {}, "Password reset successfully"));
+});
 
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    {},
-                    "Mail has been sent to your email id"
-                )
-            );
-    }
-);
+const changeCurrentPassword = asyncHandler(async (req, res) => {
+  const { oldPassword, newPassword } = req.body;
 
-const refreshAccessToken = asyncHandler(
-    async(req , res) => {
-        const incomingRefreshToken = req.cookies.refreshToken || req.body.refreshToken;
+  const user = await User.findById(req.user?._id);
 
-        if(!incomingRefreshToken){
-            throw new ApiError(
-                400,
-                "Unauthorized access"
-            );
-        }
-        try {
-            const decodedToken = jwt.verify(
-                incomingRefreshToken,
-                process.env.REFRESH_TOKEN_SECRET
-            );
+  if (!user) {
+    throw new ApiError(404, "User not found");
+  }
 
-            const user = await User.findById(decodedToken?._id);
+  const isPasswordValid = await user.isPasswordCorrect(oldPassword);
 
-            if(!user){
-                throw new ApiError(
-                    401,
-                    "invalid refresh token"
-                );
-            }
+  if (!isPasswordValid) {
+    throw new ApiError(400, "Current password is incorrect");
+  }
 
-            if(incomingRefreshToken!= user?.refreshToken){
-                throw new ApiError(
-                    401, 
-                    "your refresh token is expired"
-                );
-            }
+  user.password = newPassword;
+  await user.save({ validateBeforeSave: false });
 
-            const options = {
-                httpOnly : true,
-                secure : true
-            }
+  return res
+    .status(200)
+    .json(new ApiResponse(200, {}, "Password changed successfully"));
+});
 
-            const { accessToken , refreshToken : newRefreshToken } = await generateAccessAndRefreshToken(user._id);
-
-            user.refreshToken = newRefreshToken;
-            user.save();
-
-            return res
-                .status(200)
-                .cookie("accessToken" , accessToken , options)
-                .cookie("refreshToken" , newRefreshToken , options)
-                .json(
-                    new ApiResponse(
-                        200,
-                        {accessToken , newRefreshToken},
-                        "access token refreshed"
-                    )
-                );
-
-        } catch (error) {
-            throw new ApiError(
-                401,
-                "invalid refresh Token"
-            );
-        }
-    }
-);
-
-const forgotPasswordRequest = asyncHandler(
-    async(req , res) => {
-        const {email} = req.body;
-
-        const user = User.findOne({email});
-
-        if(!user){
-            throw new ApiError(
-                404,
-                "User does not exist"
-            );
-        }
-
-        const {unhashedToken , hashedToken , tokenExpiry} = user.generateTemporaryToken();
-
-        user.forgotPassowrdToken = hashedToken;
-        user.forgotPassowrdExpiry = tokenExpiry;
-
-        await user.save({validateBeforeSave : false});
-
-        await sendEmail(
-            {
-                email : user?.email,
-                subject : "Password reset request",
-                mailgenContent : forgotPasswordMailgenContent(
-                    user.username,
-                    `${process.env.FORGOT_PASSWORD_REDIRECT_URL}/${unhashedToken}`
-                )
-            }
-        );
-
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    {},
-                    "Password reset mail has been sent on your mail id"
-                )
-            );
-    }
-);
-
-const resetForgotPassword = asyncHandler(
-    async(req, res) => {
-        const {resetToken} = req.params;
-        const {newPassword} = req.body;
-
-        let hashedToken = crypto
-            .createHash("sha256")
-            .update(resetToken)
-            .digest("hex");
-        
-        const user = await User.findOne({
-            forgotPasswordTOken : hashedToken,
-            forgotPasswordExpiry : {$gt : Date.now()}
-        })
-
-        if(!user){
-            throw new ApiError(
-                489,
-                "Token is invalid or expired"
-            );
-        }
-
-        user.forgotPasswordExpiry = undefined;
-        user.forgotPasswordTOken = undefined;
-
-        user.password = newPassword;
-
-        await user.save({validateBeforeSave : false});
-
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    {},
-                    "Password reset successfully"
-                )
-            );
-    }
-);
-
-const changeCurrentPassword = asyncHandler(
-    async(req , res) => {
-        const {oldPassword , newPassword} = req.body;
-
-        const user = await User.findById(req.user?._id);
-
-        const isPasswordValid = await user.isPasswordCorrect(oldPassword);
-
-        if(!isPasswordValid){
-            throw new ApiError(
-                400,
-                "Invalid old password"
-            );
-        }
-
-        user.password = newPassword;
-        await user.save({validateBeforeSave : false});
-
-        return res
-            .status(200)
-            .json(
-                new ApiResponse(
-                    200,
-                    {},
-                    "Password change successfully"
-                )
-            );
-    }
-);
-
-export { 
-    registerUser,
-    login,
-    logOut,
-    getCurrentUser,
-    verifyEmail,
-    resendEmailVerification,
-    refreshAccessToken,
-    forgotPasswordRequest,
-    resetForgotPassword,
-    changeCurrentPassword
+export {
+  registerUser,
+  login,
+  logOut,
+  getCurrentUser,
+  updateProfile,
+  verifyEmail,
+  resendEmailVerification,
+  refreshAccessToken,
+  forgotPasswordRequest,
+  resetForgotPassword,
+  changeCurrentPassword,
 };
