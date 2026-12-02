@@ -241,8 +241,18 @@ Base URL: `/api/v1`
 | --- | --- |
 | `npm run dev` | Start backend with `nodemon` hot reload |
 | `npm start` | Start backend in production mode |
+| `npm run seed` | Seed MongoDB with realistic demo users, projects, tasks, subtasks, and notes |
 | `npm run frontend:dev` | Start Vite frontend dev server |
 | `npm run frontend:build` | Build frontend production bundle |
+
+---
+
+## Demo Account (Interview / Preview)
+
+Run `npm run seed` (already seeded in MongoDB Atlas) and sign in using the **Sign in with Demo Account** button on `/login`, or use:
+
+- **Primary Admin Demo:** `demo@projectflow.dev` / `Demo@123` (Alex Rivera)
+- **Teammate Accounts:** `priya@projectflow.dev`, `marcus@projectflow.dev`, `sara@projectflow.dev` (password: `Demo@123`)
 
 ---
 

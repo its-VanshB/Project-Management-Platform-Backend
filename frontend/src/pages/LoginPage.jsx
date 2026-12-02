@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Layers, LogIn } from "lucide-react";
+import { Layers, LogIn, Sparkles } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 
@@ -33,6 +33,22 @@ export default function LoginPage() {
       navigate("/");
     } catch (err) {
       setError(err.message || "Invalid credentials");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDemoLogin = async () => {
+    setIdentifier("demo@projectflow.dev");
+    setPassword("Demo@123");
+    setSubmitting(true);
+    setError("");
+    try {
+      await login({ email: "demo@projectflow.dev", password: "Demo@123" });
+      showToast("Signed in as Alex Rivera (Demo Account)", "success");
+      navigate("/");
+    } catch (err) {
+      setError(err.message || "Demo login failed");
     } finally {
       setSubmitting(false);
     }
@@ -113,6 +129,35 @@ export default function LoginPage() {
             {submitting ? "Signing in..." : "Sign In"}
           </button>
         </form>
+
+        <div
+          style={{
+            marginTop: 16,
+            paddingTop: 16,
+            borderTop: "1px solid var(--border)",
+          }}
+        >
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={handleDemoLogin}
+            disabled={submitting}
+          >
+            <Sparkles size={15} color="var(--primary)" />
+            Sign in with Demo Account
+          </button>
+          <p
+            style={{
+              margin: "8px 0 0",
+              textAlign: "center",
+              fontSize: 11.5,
+              color: "var(--text-muted)",
+            }}
+          >
+            Demo credentials: <code>demo@projectflow.dev</code> /{" "}
+            <code>Demo@123</code>
+          </p>
+        </div>
 
         <div className="auth-footer">
           Don&apos;t have an account?{" "}
