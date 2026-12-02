@@ -1,8 +1,12 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import multer from "multer";
 
-const uploadDir = path.resolve("./public/images");
+export const uploadDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), "images")
+  : path.resolve("./public/images");
+
 fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({

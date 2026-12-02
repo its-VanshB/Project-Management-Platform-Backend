@@ -6,7 +6,11 @@ const sendEmail = async (options) => {
     theme: "default",
     product: {
       name: "ProjectFlow",
-      link: process.env.CORS_ORIGIN?.split(",")[0] || "http://localhost:5173",
+      link:
+        process.env.CORS_ORIGIN?.split(",")[0]?.trim() ||
+        (process.env.VERCEL_URL
+          ? `https://${process.env.VERCEL_URL}`
+          : "http://localhost:5173"),
     },
   });
 

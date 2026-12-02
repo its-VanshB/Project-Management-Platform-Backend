@@ -10,11 +10,29 @@ import {
   sendEmail,
 } from "../utils/mail.js";
 
-const getCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-});
+const getCookieOptions = (req) => {
+  const isProd =
+    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  const requestOrigin = req?.get("origin")?.replace(/\/$/, "");
+  const hostOrigin = req?.get("host")
+    ? `${req.protocol}://${req.get("host")}`
+    : null;
+  const isCrossOrigin = Boolean(
+    requestOrigin && hostOrigin && requestOrigin !== hostOrigin,
+  );
+
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd && isCrossOrigin ? "none" : "lax",
+  };
+};
+
+const getPublicBaseUrl = (req) =>
+  (process.env.SERVER_URL || `${req.protocol}://${req.get("host")}`).replace(
+    /\/$/,
+    "",
+  );
 
 const USER_PUBLIC_PROJECTION =
   "-password -refreshToken -emailVerificationToken -emailVerificationExpiry -forgotPasswordToken -forgotPasswordExpiry";
@@ -74,7 +92,7 @@ const registerUser = asyncHandler(async (req, res) => {
 
   const verificationBaseUrl =
     process.env.EMAIL_VERIFICATION_REDIRECT_URL ||
-    `${req.protocol}://${req.get("host")}/api/v1/auth/verify-email`;
+    `${getPublicBaseUrl(req)}/verify-email`;
 
   await sendEmail({
     email: user.email,
@@ -135,7 +153,7 @@ const login = asyncHandler(async (req, res) => {
     USER_PUBLIC_PROJECTION,
   );
 
-  const options = getCookieOptions();
+  const options = getCookieOptions(req);
 
   return res
     .status(200)
@@ -165,7 +183,7 @@ const logOut = asyncHandler(async (req, res) => {
     { returnDocument: "after" },
   );
 
-  const options = getCookieOptions();
+  const options = getCookieOptions(req);
 
   return res
     .status(200)
@@ -189,10 +207,11 @@ const updateProfile = asyncHandler(async (req, res) => {
   }
 
   if (req.file) {
-    const serverUrl =
-      process.env.SERVER_URL || `${req.protocol}://${req.get("host")}`;
+    const serverUrl = process.env.SERVER_URL?.replace(/\/$/, "");
     updateData.avatar = {
-      url: `${serverUrl}/images/${req.file.filename}`,
+      url: serverUrl
+        ? `${serverUrl}/images/${req.file.filename}`
+        : `/images/${req.file.filename}`,
       localPath: req.file.path,
     };
   }
@@ -271,7 +290,7 @@ const resendEmailVerification = asyncHandler(async (req, res) => {
 
   const verificationBaseUrl =
     process.env.EMAIL_VERIFICATION_REDIRECT_URL ||
-    `${req.protocol}://${req.get("host")}/api/v1/auth/verify-email`;
+    `${getPublicBaseUrl(req)}/verify-email`;
 
   await sendEmail({
     email: user.email,
@@ -317,7 +336,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
       throw new ApiError(401, "Refresh token is expired or has been used");
     }
 
-    const options = getCookieOptions();
+    const options = getCookieOptions(req);
     const { accessToken, refreshToken: newRefreshToken } =
       await generateAccessAndRefreshToken(user._id);
 
@@ -357,7 +376,7 @@ const forgotPasswordRequest = asyncHandler(async (req, res) => {
 
   const resetBaseUrl =
     process.env.FORGOT_PASSWORD_REDIRECT_URL ||
-    "http://localhost:5173/reset-password";
+    `${getPublicBaseUrl(req)}/reset-password`;
 
   await sendEmail({
     email: user.email,

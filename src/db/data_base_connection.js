@@ -1,15 +1,31 @@
 import mongoose from "mongoose";
 
+let cachedConnectionPromise = null;
+
 const connectDB = async () => {
-  try {
-    const connectionInstance = await mongoose.connect(process.env.MONGO_URI);
-    console.log(
-      `MongoDB connected! DB Host: ${connectionInstance.connection.host}`,
-    );
-  } catch (error) {
-    console.error("MongoDB connection error:", error);
-    process.exit(1);
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
   }
+
+  if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI environment variable is not defined");
+  }
+
+  if (!cachedConnectionPromise) {
+    cachedConnectionPromise = mongoose
+      .connect(process.env.MONGO_URI)
+      .then((instance) => {
+        console.log(`MongoDB connected! DB Host: ${instance.connection.host}`);
+        return instance.connection;
+      })
+      .catch((error) => {
+        cachedConnectionPromise = null;
+        console.error("MongoDB connection error:", error);
+        throw error;
+      });
+  }
+
+  return cachedConnectionPromise;
 };
 
 export default connectDB;

@@ -14,12 +14,14 @@ import {
   TaskPriorityEnum,
   UserRolesEnum,
 } from "../utils/constants.js";
+import { uploadDir } from "../middlewares/multer.middleware.js";
 
 const buildAttachmentObjects = (req, files = []) => {
-  const serverUrl =
-    process.env.SERVER_URL || `${req.protocol}://${req.get("host")}`;
+  const serverUrl = process.env.SERVER_URL?.replace(/\/$/, "");
   return files.map((file) => ({
-    url: `${serverUrl}/images/${file.filename}`,
+    url: serverUrl
+      ? `${serverUrl}/images/${file.filename}`
+      : `/images/${file.filename}`,
     originalName: file.originalname,
     filename: file.filename,
     mimetype: file.mimetype,
@@ -29,7 +31,7 @@ const buildAttachmentObjects = (req, files = []) => {
 
 const safeUnlinkAttachment = (filename) => {
   if (!filename) return;
-  const filePath = path.resolve("./public/images", filename);
+  const filePath = path.resolve(uploadDir, filename);
   fs.promises.unlink(filePath).catch(() => {});
 };
 

@@ -2,7 +2,7 @@
   "name": "project_management_platform",
   "version": "1.0.0",
   "description": "\"a project management application for beginners\"",
-  "main": "index.js",
+  "main": "src/app.js",
   "type": "module",
   "scripts": {
     "dev": "nodemon ./src/index.js",
