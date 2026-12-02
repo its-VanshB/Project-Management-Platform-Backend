@@ -8,8 +8,7 @@
     "dev": "nodemon ./src/index.js",
     "start": "node ./src/index.js",
     "frontend:dev": "npm --prefix frontend run dev",
-    "frontend:build": "npm --prefix frontend run build",
-    "build": "npm --prefix frontend run build"
+    "frontend:build": "npm --prefix frontend run build"
   },
   "author": "Vansh Bhardwaj",
   "license": "ISC",

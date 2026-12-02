@@ -176,7 +176,7 @@ Vite proxies `/api` and `/images` requests to `http://localhost:8000` automatica
 Build the frontend and start the single Express server (which automatically serves `frontend/dist` alongside the API on `http://localhost:8000`):
 
 ```bash
-npm run build
+npm run frontend:build
 npm start
 ```
 
@@ -243,7 +243,6 @@ Base URL: `/api/v1`
 | `npm start` | Start backend in production mode |
 | `npm run frontend:dev` | Start Vite frontend dev server |
 | `npm run frontend:build` | Build frontend production bundle |
-| `npm run build` | Alias for `frontend:build` |
 
 ---
 
